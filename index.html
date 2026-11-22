@@ -61,6 +61,12 @@ button{cursor:pointer}
 #lockform{display:inline-flex;gap:4px;align-items:center}
 #passin{width:110px;font-size:.74rem;background:var(--surface-2);border:1px solid var(--line);border-radius:20px;padding:2px 10px}
 #passin:focus{outline:none;border-color:var(--accent)}
+#slots{display:inline-flex;gap:3px;align-items:center}
+.slotlbl{font-family:var(--mono);font-size:.62rem;color:var(--muted);margin-right:3px}
+.chipbtn.slot{padding:3px 8px;min-width:26px}
+.chipbtn.slot.full{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,transparent);font-weight:700}
+.menu .slotsum{font-family:var(--mono);font-size:.66rem;color:var(--muted);padding:0 8px 4px}
+.menu .act.arm{color:var(--bad)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:60;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:.82rem;max-width:calc(100% - 32px)}
 .toast.bad{background:var(--bad);color:#fff}
 
@@ -237,6 +243,7 @@ table.s input{max-width:150px}
   <div class="tools">
     <span class="stamp" id="stamp" title="When item levels were last read from lostark.bible"></span>
     <span id="lockform" hidden><input id="passin" type="password" autocomplete="off" placeholder="Passcode" aria-label="Passcode for editing"><button class="chipbtn" id="passgo">OK</button></span>
+    <span id="slots" hidden role="group" aria-label="Saved layouts"><span class="slotlbl">Layouts</span><button class="chipbtn slot" data-slot="1">1</button><button class="chipbtn slot" data-slot="2">2</button><button class="chipbtn slot" data-slot="3">3</button><button class="chipbtn slot" data-slot="4">4</button></span>
     <button class="chipbtn" id="editbtn">Edit</button>
   </div>
 </div></header>
@@ -391,9 +398,69 @@ function tryPass(){
 document.getElementById("passgo").addEventListener("click", tryPass);
 document.getElementById("passin").addEventListener("keydown", e=>{ if (e.key === "Enter") tryPass(); if (e.key === "Escape"){ document.getElementById("lockform").hidden = true; if (askResolve){ askResolve(false); askResolve = null; } } });
 
+// Saved layouts (Edit mode only): board/slot1..4 hold a copy of the board's groups, parties and runs.
+// Loading one replaces the board; the board it replaced is kept in board/undo for one step back.
+const slotRow = n => rows.find(r=>r.coll==="board" && r.id===n);
+const when = t => new Date(t).toLocaleString("en-GB", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
+const slotSum = d => d.blocks.map(b=>(b.size===8 ? "8M" : b.id) + " " + b.parties.length).join(" · ");
+function keep(id, data){   // write a record and mirror it locally so the slot chips update at once
+  const r = slotRow(id); r ? r.data = data : rows.push({coll: "board", id, data});
+  return put("board", id, data);
+}
+function paintSlots(){
+  const el = document.getElementById("slots"); if (!el) return;
+  el.hidden = !edit;
+  el.querySelectorAll("[data-slot]").forEach(b=>{
+    const r = slotRow("slot" + b.dataset.slot);
+    b.classList.toggle("full", !!r);
+    b.title = r ? `Layout ${b.dataset.slot}: ${slotSum(r.data)}, saved ${when(r.data.at)}` : `Layout ${b.dataset.slot}: empty`;
+  });
+}
+function openSlotMenu(el){
+  const n = el.dataset.slot, r = slotRow("slot" + n), u = slotRow("undo");
+  menu.innerHTML = `<div class="mh">Layout ${n} · ${r ? "saved " + when(r.data.at) : "empty"}</div>`
+    + (r ? `<div class="slotsum">${slotSum(r.data)}</div><button class="act" data-sl="load">Load onto the board</button>` : "")
+    + `<button class="act" data-sl="save">${r ? "Overwrite with the current board" : "Save the current board here"}</button>`
+    + (r ? `<button class="act" data-sl="del">Delete this layout</button>` : "")
+    + (u ? `<div class="mh">Last load</div><button class="act" data-sl="undo">Undo: put back the board from ${when(u.data.at)}</button>` : "");
+  menu.hidden = false; menu._t = {slot: n};
+  const b = el.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(b.left, innerWidth - 268)) + "px";
+  menu.style.top = (b.bottom + 4) + "px";
+}
+function loadBoard(data){
+  const cur = slotRow("current"); if (cur) cur.data = {blocks: JSON.parse(JSON.stringify(data.blocks))};
+  rebuild(); render(); STORE.board();
+}
+function wireSlots(){
+document.getElementById("slots").addEventListener("click", e=>{
+  const b = e.target.closest("[data-slot]"); if (!b) return;
+  e.stopPropagation();
+  if (!menu.hidden && menu._t?.slot === b.dataset.slot){ menu.hidden = true; return; }
+  openSlotMenu(b);
+});
+menu.addEventListener("click", e=>{
+  const n = menu._t?.slot; if (!n) return;
+  e.stopImmediatePropagation();
+  const b = e.target.closest("[data-sl]"); if (!b) return;
+  const act = b.dataset.sl, id = "slot" + n, has = !!slotRow(id);
+  if ((act === "load" || act === "del" || (act === "save" && has)) && !b.dataset.arm){   // these replace something: click twice
+    b.dataset.arm = 1; b.classList.add("arm");
+    b.textContent = act === "load" ? "Click again: replaces the board" : act === "del" ? "Click again to delete" : "Click again to overwrite";
+    return;
+  }
+  menu.hidden = true;
+  if (act === "save"){ keep(id, Object.assign(boardData(), {at: Date.now()})); toast(`Board saved as layout ${n}.`); }
+  else if (act === "del"){ rows = rows.filter(r=>!(r.coll==="board" && r.id===id)); del("board", id); toast(`Layout ${n} deleted.`); }
+  else if (act === "load"){ keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(slotRow(id).data); toast(`Layout ${n} loaded. The previous board can be put back from any layout menu.`); }
+  else if (act === "undo"){ const u = slotRow("undo").data; keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(u); toast("Previous board put back."); }
+  paintSlots();
+}, true);
+}
+
 const STORE = {
   start(){
-    rebuild(); render();
+    wireSlots(); rebuild(); render();
     if (/PROJECT|PLACEHOLDER/.test(SB.url + SB.key)){ toast("Not connected to the shared database yet. Showing the sheet."); STORE.unlock = ()=>Promise.resolve(false); return; }
     poll(); setInterval(()=>{ if (!document.hidden) poll(); }, 8000);
     document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) poll(); });
@@ -645,7 +712,7 @@ function render(){
   document.querySelectorAll(".tabbtn").forEach(b=>b.classList.toggle("active", b.dataset.tab===tab));
   document.getElementById("editbtn").classList.toggle("on", edit);
   document.getElementById("editbtn").textContent = edit ? "Done" : "Edit";
-  const rb = document.getElementById("resetbtn"); if (rb) rb.hidden = !edit;
+  paintSlots();
   app.innerHTML = tab==="board" ? board() : tab==="roster" ? roster() : schedule();
 }
 document.querySelector(".tabs").addEventListener("click", e=>{ const b = e.target.closest("[data-tab]"); if (b){ tab = b.dataset.tab; render(); }});
