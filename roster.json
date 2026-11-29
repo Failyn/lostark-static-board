@@ -1,9 +1,9 @@
 {
- "_comment": "lostark.bible roster pages the stats job reads (one request each, 20 s apart). 'main' is any character on that roster; 'alt' marks a player's second roster.",
+ "_comment": "lostark.bible roster pages the stats job reads (one request each, 20 s apart). 'main' is any character on that roster; 'alt' marks a player's second roster. 'sleep': true skips that roster in the job and hides its characters on the page (remove it to wake them).",
  "region": "CE",
  "rosters": [
   {"key": "Aleks", "main": "Cerydra"},
-  {"key": "Aleks_alt", "main": "Milksii", "alt": true},
+  {"key": "Aleks_alt", "main": "Milksii", "alt": true, "sleep": true},
   {"key": "MS", "main": "Mvs"},
   {"key": "Nadro", "main": "Chaeyeon"},
   {"key": "Yaya", "main": "Yayagoboom"},

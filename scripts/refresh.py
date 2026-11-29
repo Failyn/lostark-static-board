@@ -62,7 +62,7 @@ def main():
             print(f"stats are {age:.1f} h old; skipping this scheduled run"); return
         time.sleep(random.uniform(0, 120))   # don't hit the site at the exact same second every day
     rows, failed = [], []
-    for n, ro in enumerate(cfg["rosters"]):
+    for n, ro in enumerate([r for r in cfg["rosters"] if not r.get("sleep")]):   # sleeping rosters are not read
         if n:
             time.sleep(random.uniform(*PAUSE))
         try:
