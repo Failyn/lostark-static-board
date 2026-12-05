@@ -188,6 +188,12 @@ table.s td{padding:4px 8px;border-bottom:1px solid var(--line);font-size:.78rem;
 table.s tr.today td{background:color-mix(in srgb,var(--accent) 8%,transparent)}
 table.s tr.wkrow td{background:var(--surface-2);font-family:var(--mono);font-size:.68rem;color:var(--muted);padding:5px 8px;border-top:2px solid var(--line)}
 table.s tr.wkrow .rs{color:var(--accent);font-weight:500;text-transform:uppercase;letter-spacing:.06em;margin-right:6px}
+table.s tr.monrow td{padding:0;border-top:2px solid var(--line);background:var(--surface)}
+table.s tr.monrow button{display:block;width:100%;text-align:left;background:none;border:none;padding:7px 8px;font-family:var(--mono);font-size:.7rem;color:var(--muted);cursor:pointer}
+table.s tr.monrow button:hover{color:var(--ink);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+table.s tr.monrow b{color:var(--ink);font-weight:600}
+table.s tr.monrow .tw{display:inline-block;width:14px;color:var(--accent)}
+table.s tr.monrow .mr{color:var(--accent)}
 table.s tr.wkrow .now{margin-left:8px;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
 table.s td.d{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 table.s td.d b{color:var(--ink);font-weight:500;margin-right:6px;display:inline-block;width:2.9em}
@@ -593,16 +599,17 @@ const planHtml = t => esc(t)
 // availability: each player sets their own, no Edit mode needed
 const avSelect = (d, i, p) => `<button class="av ${avKind(d.st[p])}" id="av-${i}-${p}" data-av="${i}" data-p="${esc(p)}" aria-label="${esc(p)} ${esc(d.date)}: ${esc(d.st[p]||"no note")}">${esc(d.st[p]||"·")}</button>`;
 const noteCount = d => Object.values(d.st).filter(Boolean).length;
-// reset weeks: Wednesday to Tuesday, from this week to the one that holds 31 December (at least 3 weeks)
+// reset weeks: Wednesday to Tuesday, from this week to the one that holds 31 December 2027 (or of this year, once later)
 function scheduleRange(){
   const today = new Date(); today.setHours(0,0,0,0);
   const wed = new Date(today); wed.setDate(today.getDate() - ((today.getDay()+4)%7));
-  const end = new Date(today.getFullYear(), 11, 31);
+  const end = new Date(Math.max(today.getFullYear(), 2027), 11, 31);
   end.setDate(end.getDate() + ((2 - end.getDay() + 7) % 7));                  // the Tuesday that closes that week
   const min = new Date(wed); min.setDate(wed.getDate() + 20);
   return {today, wed, end: end < min ? min : end};
 }
 const ddmm = s => s.slice(8) + "." + s.slice(5,7);
+let openMons = new Set(); try { openMons = new Set(JSON.parse(localStorage.getItem("static-board:months") || "[]")); } catch(e){}
 function schedule(){
   const {today, wed, end} = scheduleRange(), until = iso(end), thisWed = iso(wed);
   // a reset week drops out of view once no run is planned for today or later in it (its notes stay saved)
@@ -612,14 +619,30 @@ function schedule(){
   const from = iso(start);
   const rows = S.days.map((d,i)=>[d,i]).filter(([d])=>d.date>=from && d.date<=until);
   const cols = PLAYERS.length + 2;
+  // weeks starting within ~2 months are open; later ones fold into one row per month (click to open; opens by itself as it nears)
+  const hz = new Date(today); hz.setDate(today.getDate() + 61); const horizon = iso(hz);
+  const wedOf = ds => { const x = new Date(ds+"T12:00"); x.setDate(x.getDate() - ((x.getDay()+4)%7)); return iso(x); };
+  const monOf = ds => wedOf(ds).slice(0,7), far = ds => wedOf(ds) > horizon;
+  const monName = mk => new Date(mk+"-15T12:00").toLocaleString("en-GB", {month:"long", year:"numeric"});
+  const mons = {};
+  rows.forEach(([d])=>{ if (!far(d.date)) return; const m = mons[monOf(d.date)] ??= {wk:0, runs:0, notes:0};
+    if (dayName(d.date)==="Wed") m.wk++; if (d.plan) m.runs++; m.notes += noteCount(d); });
+  const monRow = (mk, open) => { const m = mons[mk];
+    return `<tr class="monrow${open?" open":""}"><td colspan="${cols}"><button data-mon="${mk}" aria-expanded="${open}"><span class="tw">${open?"▾":"▸"}</span><b>${monName(mk)}</b> · ${m.wk} week${m.wk===1?"":"s"}${m.runs?` · <span class="mr">${m.runs} run${m.runs===1?"":"s"} planned</span>`:""}${m.notes?` · ${m.notes} note${m.notes===1?"":"s"}`:""}</button></td></tr>`; };
+  let lastMon = "";
   return `<div class="swrap"><table class="s"><colgroup><col class="cd"><col class="cr">${PLAYERS.map(()=>"<col>").join("")}</colgroup><tr><th>Day</th><th>Run</th>${PLAYERS.map(p=>`<th class="p">${esc(p)}</th>`).join("")}</tr>${rows.map(([d,i])=>{
     let head = "";
+    if (far(d.date)){
+      const mk = monOf(d.date), open = openMons.has(mk);
+      if (mk !== lastMon){ lastMon = mk; head = monRow(mk, open); }
+      if (!open) return head;
+    }
     if (dayName(d.date)==="Wed"){
       const tue = new Date(d.date+"T12:00"); tue.setDate(tue.getDate()+6);
-      head = `<tr class="wkrow"><td colspan="${cols}"><span class="rs">Reset</span> Wed ${ddmm(d.date)} – Tue ${ddmm(iso(tue))}${d.date===thisWed?`<span class="now">this week</span>`:d.date===from?`<span class="now">next week</span>`:""}</td></tr>`;
+      head += `<tr class="wkrow"><td colspan="${cols}"><span class="rs">Reset</span> Wed ${ddmm(d.date)} – Tue ${ddmm(iso(tue))}${d.date===thisWed?`<span class="now">this week</span>`:d.date===from?`<span class="now">next week</span>`:""}</td></tr>`;
     }
     const cls = d.date===iso(today)?"today":"";
-    return head + `<tr class="${cls}"><td class="d"><b>${dayName(d.date)}${noteCount(d)?`<sup class="nc${Object.values(d.st).some(v=>avKind(v)==="no")?" no":""}" title="${noteCount(d)} with a note">${noteCount(d)}</sup>`:""}</b>${d.date.slice(8)}.${d.date.slice(5,7)}</td><td class="pl">${edit?`<input id="plan-${i}" data-plan="${i}" value="${esc(d.plan)}" placeholder="—">`:planHtml(d.plan)}</td>${PLAYERS.map(p=>`<td class="p">${avSelect(d,i,p)}</td>`).join("")}</tr>`; }).join("")}</table></div><p class="proto">Weeks run from the Wednesday reset to Tuesday. A week is hidden once no runs are left in it; its notes stay saved.</p>`;
+    return head + `<tr class="${cls}"><td class="d"><b>${dayName(d.date)}${noteCount(d)?`<sup class="nc${Object.values(d.st).some(v=>avKind(v)==="no")?" no":""}" title="${noteCount(d)} with a note">${noteCount(d)}</sup>`:""}</b>${d.date.slice(8)}.${d.date.slice(5,7)}</td><td class="pl">${edit?`<input id="plan-${i}" data-plan="${i}" value="${esc(d.plan)}" placeholder="—">`:planHtml(d.plan)}</td>${PLAYERS.map(p=>`<td class="p">${avSelect(d,i,p)}</td>`).join("")}</tr>`; }).join("")}</table></div><p class="proto">Weeks run from the Wednesday reset to Tuesday. A week is hidden once no runs are left in it; its notes stay saved. Weeks more than two months away are folded by month: click a month to open it.</p>`;
 }
 
 /* ---------- menu ---------- */
@@ -727,6 +750,9 @@ document.getElementById("resetbtn")?.addEventListener("click", e=>{
   b.dataset.arm = 1; b.textContent = "Click again to reset"; setTimeout(()=>{ delete b.dataset.arm; b.textContent="Reset to sheet"; }, 3000);
 });
 app.addEventListener("click", e=>{
+  const mn = e.target.closest("[data-mon]");
+  if (mn){ const k = mn.dataset.mon; openMons.has(k) ? openMons.delete(k) : openMons.add(k);
+    try { localStorage.setItem("static-board:months", JSON.stringify([...openMons])); } catch(_){} render(); return; }
   const mo = e.target.closest("[data-more]");
   if (mo){ const pl = mo.dataset.more; rosterOpen.has(pl) ? rosterOpen.delete(pl) : rosterOpen.add(pl); render(); return; }
   const av = e.target.closest("[data-av]");    // availability: anyone, any time
