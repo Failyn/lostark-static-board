@@ -7,7 +7,7 @@
   {"key": "MS", "main": "Mvs"},
   {"key": "Nadro", "main": "Chaeyeon"},
   {"key": "Yaya", "main": "Yayagoboom"},
-  {"key": "Tuborg", "main": "Corkalom"},
+  {"key": "Tuborg", "main": "Corkalom", "sleep": true},
   {"key": "Flesh", "main": "Fleshrípped", "sleep": true},
   {"key": "Swip0", "main": "Adoriijahad"},
   {"key": "Wraith", "main": "Wraithphantom"},
