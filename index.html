@@ -65,7 +65,17 @@ button{cursor:pointer}
 .slotlbl{font-family:var(--mono);font-size:.62rem;color:var(--muted);margin-right:3px}
 .chipbtn.slot{padding:3px 8px;min-width:26px}
 .chipbtn.slot.full{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,transparent);font-weight:700}
-.menu .slotsum{font-family:var(--mono);font-size:.66rem;color:var(--muted);padding:0 8px 4px}
+.chipbtn.slot{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#slots{flex-wrap:wrap}
+.menu:has(#slot-name){width:min(300px,calc(100vw - 16px));max-height:80vh}
+.menu .sg{padding:7px 8px 2px;font-size:.74rem;color:var(--muted)}
+.menu .sgh b{color:var(--ink)}
+.menu .sgp,.menu .sgr{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.menu .sgp span{background:var(--surface-2);color:var(--ink);border-radius:6px;padding:1px 6px}
+.menu .sgp i{font-style:normal;color:var(--accent)}
+.menu .sgp .zz,.menu .sgp .zz i{color:var(--bad)}
+.menu .sgr{gap:3px 10px;font-family:var(--mono);font-size:.68rem}
+.menu .sgr b{color:var(--ink)}.menu .sgr b.ok{color:var(--accent)}
 .menu .act.arm{color:var(--bad)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:60;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:.82rem;max-width:calc(100% - 32px)}
 .toast.bad{background:var(--bad);color:#fff}
@@ -409,6 +419,23 @@ document.getElementById("passin").addEventListener("keydown", e=>{ if (e.key ===
 const slotRow = n => rows.find(r=>r.coll==="board" && r.id===n);
 const when = t => new Date(t).toLocaleString("en-GB", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
 const slotSum = d => d.blocks.map(b=>(b.size===8 ? "8M" : b.id) + " " + b.parties.length).join(" · ");
+const slotName = v => String(v || "").replace(/\s+/g, " ").trim().slice(0, 16);
+// who is in a saved layout: players with a character per group (hidden = asleep on the page), and players per run
+function slotWho(b){
+  const n = {}, runs = b.parties.map(()=>0);
+  b.parties.forEach((p, i)=>b.cols.forEach(pl=>{ const id = p.members[pl]; if (!id) return;
+    const asleep = !PLAYERS.includes(pl); if (!asleep && !CH[id]) return;      // removed character: shows as an empty slot
+    (n[pl] ??= {pl, asleep, chars: []}).chars.push(CH[id] ? CH[id].name || CH[id].cls : "?"); if (!asleep) runs[i]++; }));
+  return {who: Object.values(n).sort((x, y)=>x.asleep - y.asleep || PLAYERS.indexOf(x.pl) - PLAYERS.indexOf(y.pl)), runs};
+}
+const slotLine = b => { const {who} = slotWho(b); return `${b.size===8 ? "8M" : b.id}: ${who.map(w=>w.pl + (w.asleep ? " (hidden)" : "")).join(", ") || "nobody"}`; };
+function slotView(d){
+  const bs = d.blocks.filter(b=>b.parties.length);
+  return bs.map(b=>{ const {who, runs} = slotWho(b);
+    return `<div class="sg"><div class="sgh"><b>${b.size===8 ? "8-man" : "Group " + esc(b.id)}</b> ${b.parties.length} run${b.parties.length===1?"":"s"} · ${who.filter(w=>!w.asleep).length} players</div>`
+      + `<div class="sgp">${who.map(w=>`<span class="${w.asleep?"zz":""}" title="${w.asleep ? "Hidden on the page: these slots load empty" : esc(w.chars.join(", "))}">${esc(w.pl)} <i>${w.chars.length}</i>${w.asleep?" hidden":""}</span>`).join("") || "Nobody assigned"}</div>`
+      + (b.size===8 ? `<div class="sgr">${runs.map((c, i)=>`<span>${i+1}: <b class="${c>=8?"ok":""}">${c}/8</b></span>`).join("")}</div>` : "") + `</div>`; }).join("") || `<div class="sg">No runs in this layout</div>`;
+}
 function keep(id, data){   // write a record and mirror it locally so the slot chips update at once
   const r = slotRow(id); r ? r.data = data : rows.push({coll: "board", id, data});
   return put("board", id, data);
@@ -419,19 +446,21 @@ function paintSlots(){
   el.querySelectorAll("[data-slot]").forEach(b=>{
     const r = slotRow("slot" + b.dataset.slot);
     b.classList.toggle("full", !!r);
-    b.title = r ? `Layout ${b.dataset.slot}: ${slotSum(r.data)}, saved ${when(r.data.at)}` : `Layout ${b.dataset.slot}: empty`;
+    b.textContent = r?.data.name || b.dataset.slot;
+    b.title = r ? `Layout ${b.dataset.slot}: ${slotSum(r.data)}, saved ${when(r.data.at)}\n${r.data.blocks.filter(x=>x.parties.length).map(slotLine).join("\n")}` : `Layout ${b.dataset.slot}: empty`;
   });
 }
 function openSlotMenu(el){
   const n = el.dataset.slot, r = slotRow("slot" + n), u = slotRow("undo");
   menu.innerHTML = `<div class="mh">Layout ${n} · ${r ? "saved " + when(r.data.at) : "empty"}</div>`
-    + (r ? `<div class="slotsum">${slotSum(r.data)}</div><button class="act" data-sl="load">Load onto the board</button>` : "")
+    + `<input id="slot-name" class="custom" maxlength="16" placeholder="Name this layout" aria-label="Name of layout ${n}" value="${esc(r?.data.name || "")}" autocomplete="off" spellcheck="false">`
+    + (r ? `${slotView(r.data)}<button class="act" data-sl="load">Load onto the board</button>` : "")
     + `<button class="act" data-sl="save">${r ? "Overwrite with the current board" : "Save the current board here"}</button>`
     + (r ? `<button class="act" data-sl="del">Delete this layout</button>` : "")
     + (u ? `<div class="mh">Last load</div><button class="act" data-sl="undo">Undo: put back the board from ${when(u.data.at)}</button>` : "");
   menu.hidden = false; menu._t = {slot: n};
   const b = el.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(b.left, innerWidth - 268)) + "px";
+  menu.style.left = Math.max(8, Math.min(b.left, innerWidth - menu.offsetWidth - 8)) + "px";
   menu.style.top = (b.bottom + 4) + "px";
 }
 function loadBoard(data){
@@ -445,6 +474,18 @@ document.getElementById("slots").addEventListener("click", e=>{
   if (!menu.hidden && menu._t?.slot === b.dataset.slot){ menu.hidden = true; return; }
   openSlotMenu(b);
 });
+const rename = () => {   // a filled slot's name is saved on Enter or when leaving the field; an empty slot gets it on Save
+  const r = slotRow("slot" + menu._t.slot), v = slotName(document.getElementById("slot-name").value);
+  if (!r || v === (r.data.name || "")) return;
+  const d = Object.assign({}, r.data); if (v) d.name = v; else delete d.name;
+  keep("slot" + menu._t.slot, d); paintSlots();
+};
+menu.addEventListener("change", e=>{ if (e.target.id === "slot-name" && menu._t?.slot) rename(); });
+menu.addEventListener("keydown", e=>{
+  if (e.target.id !== "slot-name") return;
+  if (e.key === "Escape") e.target.value = slotRow("slot" + menu._t.slot)?.data.name || "";
+  if (e.key === "Enter"){ if (slotRow("slot" + menu._t.slot)){ rename(); menu.hidden = true; } else menu.querySelector('[data-sl="save"]').click(); }
+});
 menu.addEventListener("click", e=>{
   const n = menu._t?.slot; if (!n) return;
   e.stopImmediatePropagation();
@@ -455,10 +496,11 @@ menu.addEventListener("click", e=>{
     b.textContent = act === "load" ? "Click again: replaces the board" : act === "del" ? "Click again to delete" : "Click again to overwrite";
     return;
   }
+  const name = slotName(document.getElementById("slot-name").value), label = name || "layout " + n;
   menu.hidden = true;
-  if (act === "save"){ keep(id, Object.assign(boardData(), {at: Date.now()})); toast(`Board saved as layout ${n}.`); }
-  else if (act === "del"){ rows = rows.filter(r=>!(r.coll==="board" && r.id===id)); del("board", id); toast(`Layout ${n} deleted.`); }
-  else if (act === "load"){ keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(slotRow(id).data); toast(`Layout ${n} loaded. The previous board can be put back from any layout menu.`); }
+  if (act === "save"){ keep(id, Object.assign(boardData(), {at: Date.now()}, name ? {name} : {})); toast(`Board saved as ${label}.`); }
+  else if (act === "del"){ rows = rows.filter(r=>!(r.coll==="board" && r.id===id)); del("board", id); toast(`Deleted ${label}.`); }
+  else if (act === "load"){ keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(slotRow(id).data); toast(`Loaded ${label}. The previous board can be put back from any layout menu.`); }
   else if (act === "undo"){ const u = slotRow("undo").data; keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(u); toast("Previous board put back."); }
   paintSlots();
 }, true);
