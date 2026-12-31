@@ -67,6 +67,9 @@ button{cursor:pointer}
 .chipbtn.slot.full{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,transparent);font-weight:700}
 .chipbtn.slot{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #slots{flex-wrap:wrap}
+.chipbtn.slot.act{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+#nowon{font-family:var(--display,inherit);font-weight:700;font-size:.86rem;color:var(--accent);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nowon.off{color:var(--bad)}
 .menu:has(#slot-name){width:min(300px,calc(100vw - 16px));max-height:80vh}
 .menu .sg{padding:7px 8px 2px;font-size:.74rem;color:var(--muted)}
 .menu .sgh b{color:var(--ink)}
@@ -259,6 +262,7 @@ table.s input{max-width:150px}
   <div class="tools">
     <span class="stamp" id="stamp" title="When item levels were last read from lostark.bible"></span>
     <span id="lockform" hidden><input id="passin" type="password" autocomplete="off" placeholder="Passcode" aria-label="Passcode for editing"><button class="chipbtn" id="passgo">OK</button></span>
+    <span id="nowon" hidden></span>
     <span id="slots" hidden role="group" aria-label="Saved layouts"><span class="slotlbl">Layouts</span><button class="chipbtn slot" data-slot="1">1</button><button class="chipbtn slot" data-slot="2">2</button><button class="chipbtn slot" data-slot="3">3</button><button class="chipbtn slot" data-slot="4">4</button></span>
     <button class="chipbtn" id="editbtn">Edit</button>
   </div>
@@ -352,7 +356,7 @@ function rebuild(){
     const x = hit.find(h=>h.name.toLowerCase() === c.name.toLowerCase()) || (hit.length === 1 ? hit[0] : null);
     if (x){ c.il = x.il; c.cp = x.cp; if (x.alt) c.alt = x.alt; }
   }
-  S = {blocks: base.blocks, days, presets: seeded || pr.length ? pr : DEFAULT_PRESETS.slice()};
+  S = {slot: activeSlot(boardRow), blocks: base.blocks, days, presets: seeded || pr.length ? pr : DEFAULT_PRESETS.slice()};
 }
 
 const busy = () => !menu.hidden || drag || (document.activeElement && document.activeElement.matches("input, select, textarea"));
@@ -414,8 +418,8 @@ function tryPass(){
 document.getElementById("passgo").addEventListener("click", tryPass);
 document.getElementById("passin").addEventListener("keydown", e=>{ if (e.key === "Enter") tryPass(); if (e.key === "Escape"){ document.getElementById("lockform").hidden = true; if (askResolve){ askResolve(false); askResolve = null; } } });
 
-// Saved layouts (Edit mode only): board/slot1..4 hold a copy of the board's groups, parties and runs.
-// Loading one replaces the board; the board it replaced is kept in board/undo for one step back.
+// Saved layouts: board/slot1..4 each hold a board. board/current is what everyone sees; its `slot` says which layout that is,
+// and every board edit is written to both. Clear ticks are stored per party uid, so uids are never shared between layouts.
 const slotRow = n => rows.find(r=>r.coll==="board" && r.id===n);
 const when = t => new Date(t).toLocaleString("en-GB", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
 const slotSum = d => d.blocks.map(b=>(b.size===8 ? "8M" : b.id) + " " + b.parties.length).join(" · ");
@@ -436,37 +440,87 @@ function slotView(d){
       + `<div class="sgp">${who.map(w=>`<span class="${w.asleep?"zz":""}" title="${w.asleep ? "Hidden on the page: these slots load empty" : esc(w.chars.join(", "))}">${esc(w.pl)} <i>${w.chars.length}</i>${w.asleep?" hidden":""}</span>`).join("") || "Nobody assigned"}</div>`
       + (b.size===8 ? `<div class="sgr">${runs.map((c, i)=>`<span>${i+1}: <b class="${c>=8?"ok":""}">${c}/8</b></span>`).join("")}</div>` : "") + `</div>`; }).join("") || `<div class="sg">No runs in this layout</div>`;
 }
-function keep(id, data){   // write a record and mirror it locally so the slot chips update at once
-  const r = slotRow(id); r ? r.data = data : rows.push({coll: "board", id, data});
-  return put("board", id, data);
+function keepAll(recs){   // write board records in one request and mirror them locally so the page updates at once
+  recs.forEach(([id, data])=>{ const r = slotRow(id); r ? r.data = data : rows.push({coll: "board", id, data}); });
+  const now = new Date().toISOString();
+  return send("POST", "docs", recs.map(([id, data])=>({coll: "board", id, data, updated_at: now})));
+}
+const keep = (id, data) => keepAll([[id, data]]);
+const copy = x => JSON.parse(JSON.stringify(x));
+// the layout on the board: as recorded, or (boards from before this was recorded) the one with identical contents
+function activeSlot(row){
+  if (!row) return null;
+  if (row.data.slot && slotRow("slot" + row.data.slot)) return String(row.data.slot);
+  const same = JSON.stringify(row.data.blocks);
+  return ["1","2","3","4"].find(n=>JSON.stringify(slotRow("slot" + n)?.data.blocks) === same) || null;
+}
+const slotLabel = n => slotRow("slot" + n)?.data.name || "Layout " + n;
+const uidsOf = blocks => blocks.flatMap(b=>b.parties.map(p=>p.uid));
+const newUid = () => Math.random().toString(36).slice(2, 10);
+// This week's ticks belong to a uid. The board on show keeps its uids; any other layout sharing one gets new ones.
+// Returns the layouts that changed, to be saved (happens once for layouts copied before this rule).
+function separate(){
+  const used = new Set(uidsOf(S.blocks)), out = [];
+  for (const n of ["1","2","3","4"]){
+    const r = slotRow("slot" + n); if (!r || n === S.slot) continue;
+    const blocks = upgrade({blocks: copy(r.data.blocks)}).blocks;
+    if (uidsOf(blocks).some(u=>used.has(u))){ blocks.forEach(b=>b.parties.forEach(p=>{ p.uid = newUid(); })); out.push(["slot" + n, Object.assign({}, r.data, {blocks})]); }
+    uidsOf(blocks).forEach(u=>used.add(u));
+  }
+  return out;
+}
+function saveBoard(){   // every board edit: the shared board, and the layout it belongs to
+  const d = boardData(), n = S.slot, recs = [["current", n ? Object.assign({}, d, {slot: n}) : d]];
+  if (n){ const nm0 = slotRow("slot" + n)?.data.name; recs.push(["slot" + n, Object.assign(copy(d), {at: Date.now()}, nm0 ? {name: nm0} : {})]); }
+  const p = keepAll(recs); paintSlots(); return p;
 }
 function paintSlots(){
-  const el = document.getElementById("slots"); if (!el) return;
+  const el = document.getElementById("slots"), on = document.getElementById("nowon"); if (!el) return;
   el.hidden = !edit;
+  on.hidden = !pass || !slotRow("current") || (edit && !!S.slot);      // only on a device that has the passcode
+  on.textContent = S.slot ? slotLabel(S.slot) : "Not saved in a layout"; on.classList.toggle("off", !S.slot);
+  on.title = S.slot ? `The board shows layout ${S.slot}. Changes save to it.` : "Edits to this board are not kept in any layout. Click a layout to save it there.";
   el.querySelectorAll("[data-slot]").forEach(b=>{
     const r = slotRow("slot" + b.dataset.slot);
-    b.classList.toggle("full", !!r);
+    const act = S.slot === b.dataset.slot;
+    b.classList.toggle("full", !!r); b.classList.toggle("act", act); b.setAttribute("aria-current", act);
     b.textContent = r?.data.name || b.dataset.slot;
     b.title = r ? `Layout ${b.dataset.slot}: ${slotSum(r.data)}, saved ${when(r.data.at)}\n${r.data.blocks.filter(x=>x.parties.length).map(slotLine).join("\n")}` : `Layout ${b.dataset.slot}: empty`;
   });
 }
 function openSlotMenu(el){
-  const n = el.dataset.slot, r = slotRow("slot" + n), u = slotRow("undo");
-  menu.innerHTML = `<div class="mh">Layout ${n} · ${r ? "saved " + when(r.data.at) : "empty"}</div>`
+  const n = el.dataset.slot, r = slotRow("slot" + n), u = slotRow("undo"), act = S.slot === n;
+  menu.innerHTML = `<div class="mh">Layout ${n} · ${act ? "on the board now" : r ? "saved " + when(r.data.at) : "empty"}</div>`
     + `<input id="slot-name" class="custom" maxlength="16" placeholder="Name this layout" aria-label="Name of layout ${n}" value="${esc(r?.data.name || "")}" autocomplete="off" spellcheck="false">`
-    + (r ? `${slotView(r.data)}<button class="act" data-sl="load">Load onto the board</button>` : "")
-    + `<button class="act" data-sl="save">${r ? "Overwrite with the current board" : "Save the current board here"}</button>`
+    + (r ? slotView(r.data) : "")
+    + (act ? `<div class="sg">Changes to the board save here automatically.</div>`
+      : (r ? `<button class="act" data-sl="load">Switch to this layout</button>` : "")
+        + `<button class="act" data-sl="save">${r ? "Overwrite with a copy of the board" : S.slot ? "Copy the board here and switch to it" : "Save the board here"}</button>`)
     + (r ? `<button class="act" data-sl="del">Delete this layout</button>` : "")
-    + (u ? `<div class="mh">Last load</div><button class="act" data-sl="undo">Undo: put back the board from ${when(u.data.at)}</button>` : "");
+    + (u?.data.unsaved ? `<div class="mh">Replaced without saving</div><button class="act" data-sl="undo">Put back the board from ${when(u.data.at)}</button>` : "");
   menu.hidden = false; menu._t = {slot: n};
   const b = el.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(b.left, innerWidth - menu.offsetWidth - 8)) + "px";
   menu.style.top = (b.bottom + 4) + "px";
 }
-function loadBoard(data){
-  const cur = slotRow("current"); if (cur) cur.data = {blocks: JSON.parse(JSON.stringify(data.blocks))};
-  rebuild(); render(); STORE.board();
+// put a layout on the board. A board that is in no layout is kept once in board/undo.
+function switchTo(n){
+  const recs = separate(), d = (recs.find(([id])=>id === "slot" + n) || [0, slotRow("slot" + n).data])[1];
+  recs.push(["current", {blocks: copy(d.blocks), slot: n}]);
+  if (!S.slot) recs.push(["undo", Object.assign(boardData(), {at: Date.now(), unsaved: true})]);
+  keepAll(recs); rebuild(); render();
 }
+// save the board into slot n and stay on it. From another layout this is a copy: new uids, with this week's ticks as they are now.
+function saveTo(n, name){
+  const ticks = [], others = separate().filter(([id])=>id !== "slot" + n);   // before this board gets its own uids
+  if (S.slot && S.slot !== n) S.blocks.forEach(b=>b.parties.forEach(p=>{ p.uid = newUid(); if (p.runs.some(r=>r.done)) ticks.push([p.uid, clearData(p)]); }));
+  const wk = weekKey(), now = new Date().toISOString(), out = ticks.map(([u, data])=>({coll: "clears", id: wk + "_" + u, data, updated_at: now}));
+  if (out.length){ rows.push(...out); send("POST", "docs", out); }
+  S.slot = n;
+  keepAll([...others, ["current", Object.assign(boardData(), {slot: n})], ["slot" + n, Object.assign(boardData(), {at: Date.now()}, name ? {name} : {})]]);
+  render();
+}
+
 function wireSlots(){
 document.getElementById("slots").addEventListener("click", e=>{
   const b = e.target.closest("[data-slot]"); if (!b) return;
@@ -491,17 +545,24 @@ menu.addEventListener("click", e=>{
   e.stopImmediatePropagation();
   const b = e.target.closest("[data-sl]"); if (!b) return;
   const act = b.dataset.sl, id = "slot" + n, has = !!slotRow(id);
-  if ((act === "load" || act === "del" || (act === "save" && has)) && !b.dataset.arm){   // these replace something: click twice
+  if (((act === "load" && !S.slot) || act === "del" || (act === "save" && has)) && !b.dataset.arm){   // these replace something: click twice
     b.dataset.arm = 1; b.classList.add("arm");
-    b.textContent = act === "load" ? "Click again: replaces the board" : act === "del" ? "Click again to delete" : "Click again to overwrite";
+    b.textContent = act === "load" ? "Click again: this board is not saved" : act === "del" ? "Click again to delete" : "Click again to overwrite";
     return;
   }
   const name = slotName(document.getElementById("slot-name").value), label = name || "layout " + n;
   menu.hidden = true;
-  if (act === "save"){ keep(id, Object.assign(boardData(), {at: Date.now()}, name ? {name} : {})); toast(`Board saved as ${label}.`); }
-  else if (act === "del"){ rows = rows.filter(r=>!(r.coll==="board" && r.id===id)); del("board", id); toast(`Deleted ${label}.`); }
-  else if (act === "load"){ keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(slotRow(id).data); toast(`Loaded ${label}. The previous board can be put back from any layout menu.`); }
-  else if (act === "undo"){ const u = slotRow("undo").data; keep("undo", Object.assign(boardData(), {at: Date.now()})); loadBoard(u); toast("Previous board put back."); }
+  if (act === "save"){ saveTo(n, name); toast(`Board saved as ${label}. Changes now save there.`); }
+  else if (act === "del"){
+    rows = rows.filter(r=>!(r.coll==="board" && r.id===id)); del("board", id);
+    if (S.slot === n){ S.slot = null; keep("current", boardData()); }
+    toast(`Deleted ${label}.`);
+  }
+  else if (act === "load"){ switchTo(n); toast(`Switched to ${label}.`); }
+  else if (act === "undo"){
+    const u = slotRow("undo").data; keepAll([["current", {blocks: copy(u.blocks)}], ["undo", {blocks: u.blocks, at: u.at}]]); rebuild(); render();
+    toast("Board put back. It is not saved in a layout yet.");
+  }
   paintSlots();
 }, true);
 }
@@ -518,7 +579,7 @@ const STORE = {
     if (pass) return checkPass(pass).then(ok=>{ if (ok){ unlocked = true; if (!rows.some(r=>r.coll==="board" && r.id==="current")) seed(); return true; } return ask(); });
     return ask();
   },
-  board(){ put("board", "current", boardData()); },
+  board(){ saveBoard(); },
   clear(p){ put("clears", weekKey() + "_" + p.uid, clearData(p)); },
   plan(i){ const d = S.days[i]; d.plan ? put("plan", d.date, {t: d.plan.slice(0, 80)}) : del("plan", d.date); },
   avail(i, p){ const d = S.days[i], v = d.st[p]; v ? put("avail", d.date + "_" + p, {v: v.slice(0, 16)}) : del("avail", d.date + "_" + p); },
