@@ -121,7 +121,8 @@ tr.drop-below td{box-shadow:inset 0 -3px 0 var(--accent)}
 .del:hover{color:var(--bad);border-color:var(--line)}
 .del.arm{width:auto;padding:0 5px;font-size:.62rem;font-family:var(--mono);color:var(--surface);background:var(--bad);border-color:var(--bad)}
 .addrow{margin-top:6px;width:100%;border:1px dashed var(--line);background:none;border-radius:8px;padding:7px;color:var(--muted);font-family:var(--mono);font-size:.74rem}
-.addrow:hover{color:var(--accent);border-color:var(--accent)}
+.addrow:hover,.addrow.drop-in{color:var(--accent);border-color:var(--accent)}
+.addrow.drop-in{background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .art{position:relative;display:block;width:calc(var(--n,1) * 62px + 8px);height:40px;border:none;border-radius:6px;overflow:hidden;padding:0;background:var(--surface-2)}
 .art:disabled{cursor:default}
 .edit .art:not(:disabled):hover{outline:2px solid var(--accent)}
@@ -654,7 +655,7 @@ function checks(bi, pi, p){
 function gridBlock(b, bi){
   const pls = blockPlayers(b);
   const head = `<tr>${edit?`<th class="hd"></th>`:""}<th>Run</th>${pls.map(p=>`<th>${esc(p)}</th>`).join("")}<th class="c">Clear</th>${edit?`<th class="hd"></th>`:""}</tr>`;
-  const rows = b.parties.map((p,pi)=>`<tr class="${isDone(p)?"done":""}" data-row="${bi}.${pi}">${edit?`<td class="hd"><span class="grip" data-drag="${bi}.${pi}" title="Drag to reorder" aria-label="Drag ${esc(plabel(b,pi))}">⠿</span></td>`:""}<td class="artc">${artCell(b,bi,pi,p)}</td>${pls.map(pl=>{
+  const rows = b.parties.map((p,pi)=>`<tr class="${isDone(p)?"done":""}" data-row="${bi}.${pi}">${edit?`<td class="hd"><span class="grip" data-drag="${bi}.${pi}" title="Drag to reorder${b.size===4?" or move to the other group":""}" aria-label="Drag ${esc(plabel(b,pi))}">⠿</span></td>`:""}<td class="artc">${artCell(b,bi,pi,p)}</td>${pls.map(pl=>{
       const c = CH[p.members[pl]], g2 = b.size===8 && p.group2.includes(pl);
       return `<td><button class="cell${c?"":" empty"}${g2?" g2":""}" data-cell="${bi}.${pi}.${esc(pl)}" ${edit?"":"disabled"}>${c?cellInner(c,rowGate(p)):(edit?"+":"")}</button></td>`;
     }).join("")}<td class="ck">${checks(bi,pi,p)}</td>${edit?`<td class="hd"><button class="del" data-del="${bi}.${pi}" title="Delete ${esc(plabel(b,pi))}">×</button></td>`:""}</tr>`).join("");
@@ -877,24 +878,45 @@ app.addEventListener("click", e=>{
   const ar = e.target.closest("[data-runs]"); if (ar){ e.stopPropagation(); openRunMenu(ar); return; }
   const cell = e.target.closest("[data-cell]"); if (cell) { e.stopPropagation(); openMenu(cell); }
 });
-let drag = null;
+let drag = null;   // {bi, from} = the run picked up, {tb, to} = group and position it would land in (any group of the same size)
 app.addEventListener("pointerdown", e=>{
-  const g = e.target.closest("[data-drag]"); if (!g || !edit) return;
+  const g = e.target.closest("[data-drag]"); if (!g || !edit || drag) return;
   e.preventDefault(); g.setPointerCapture(e.pointerId);
-  const [bi,pi] = g.dataset.drag.split(".").map(Number), rows = [...g.closest("table").querySelectorAll("tr[data-row]")];
-  rows[pi].classList.add("dragging"); drag = {bi, from:pi, to:pi, rows};
+  const [bi,pi] = g.dataset.drag.split(".").map(Number), row = g.closest("tr");
+  const zones = [...app.querySelectorAll("section.block")].map((el,k)=>({k, el, rows: [...el.querySelectorAll("tr[data-row]")].filter(r=>r!==row)})).filter(z=>S.blocks[z.k].size===S.blocks[bi].size);
+  row.classList.add("dragging"); drag = {bi, from:pi, tb:bi, to:pi, zones, y:e.clientY};
+  requestAnimationFrame(dragScroll);
 });
-app.addEventListener("pointermove", e=>{
+function dragOver(){
+  // nearest group to the pointer; position = number of its rows whose middle is above the pointer
+  const y = drag.y, gap = z => { const q = z.el.getBoundingClientRect(); return Math.max(q.top - y, y - q.bottom, 0); };
+  const z = drag.zones.reduce((a,b)=>gap(b) < gap(a) ? b : a);
+  drag.tb = z.k; drag.to = z.rows.filter(r=>{ const q = r.getBoundingClientRect(); return y > q.top + q.height/2; }).length;
+  app.querySelectorAll(".drop-above,.drop-below,.drop-in").forEach(r=>r.classList.remove("drop-above","drop-below","drop-in"));
+  if (drag.tb === drag.bi && drag.to === drag.from) return;
+  if (!z.rows.length) z.el.querySelector(".addrow").classList.add("drop-in");
+  else if (drag.to < z.rows.length) z.rows[drag.to].classList.add("drop-above"); else z.rows[z.rows.length-1].classList.add("drop-below");
+}
+app.addEventListener("pointermove", e=>{ if (drag){ drag.y = e.clientY; drag.moved = true; dragOver(); } });
+function dragScroll(){   // scroll while the pointer is held near the top or bottom edge
   if (!drag) return;
-  // new position = number of other rows whose middle is above the pointer
-  const others = drag.rows.filter((_,i)=>i!==drag.from);
-  drag.to = others.filter(r=>{ const q = r.getBoundingClientRect(); return e.clientY > q.top + q.height/2; }).length;
-  drag.rows.forEach(r=>r.classList.remove("drop-above","drop-below"));
-  if (drag.to !== drag.from){ if (drag.to < others.length) others[drag.to].classList.add("drop-above"); else others[others.length-1].classList.add("drop-below"); }
-});
-const endDrag = ()=>{
-  if (!drag) return; const {bi, from, to} = drag; drag = null;
-  if (to !== from){ const ps = S.blocks[bi].parties; ps.splice(to, 0, ps.splice(from, 1)[0]); STORE.board(); }
+  const edge = 70, d = drag.y < edge + 50 ? -9 : drag.y > innerHeight - edge ? 9 : 0, was = scrollY;
+  if (d && drag.moved){ scrollBy(0, d); if (scrollY !== was) dragOver(); }
+  requestAnimationFrame(dragScroll);
+}
+function moveRun(bi, from, tb, to){
+  const src = S.blocks[bi], dst = S.blocks[tb], p = src.parties.splice(from, 1)[0];
+  if (src !== dst){
+    // what was visible moves along: leftovers of switched-off columns are dropped, and missing player columns are switched on
+    PLAYERS.forEach(pl=>{ if (!p.members[pl]) return;
+      if (!src.cols.includes(pl)) delete p.members[pl];
+      else if (!dst.cols.includes(pl) && blockPlayers(dst).length < maxCols(dst)) dst.cols = PLAYERS.filter(x=>x===pl || dst.cols.includes(x)); });
+  }
+  dst.parties.splice(to, 0, p);
+}
+const endDrag = e=>{
+  if (!drag) return; const {bi, from, tb, to} = drag; drag = null;
+  if (e.type !== "pointercancel" && (tb !== bi || to !== from)){ moveRun(bi, from, tb, to); STORE.board(); }
   render();
 };
 app.addEventListener("pointerup", endDrag);
