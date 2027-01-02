@@ -179,7 +179,7 @@ sup.alt{font-family:var(--mono);font-size:.56rem;font-weight:500;color:var(--acc
 .pgroup{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;min-width:0}
 .pname{display:flex;justify-content:space-between;align-items:baseline;padding:5px 10px;background:var(--surface-2);font-family:var(--display);font-weight:600;font-size:.98rem}
 .pname small{font-family:var(--mono);font-size:.62rem;color:var(--muted);font-weight:400}
-.rrow{display:grid;grid-template-columns:20px minmax(0,1fr) 2.6em 2.8em 4.1em 46px 14px;gap:8px;align-items:center;padding:3px 10px;border-top:1px solid var(--line);font-size:.78rem}
+.rrow{display:grid;grid-template-columns:20px minmax(0,1fr) 2.1rem 2.15rem 3.1rem 30px 26px 12px;gap:7px;align-items:center;padding:3px 10px;border-top:1px solid var(--line);font-size:.78rem}
 .pname + .rrow{border-top:none}
 .rrow .rn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .rrow .rn small{font-weight:400;color:var(--muted);font-size:.68rem;margin-left:5px}
@@ -188,14 +188,12 @@ sup.alt{font-family:var(--mono);font-size:.56rem;font-weight:500;color:var(--acc
 .rrow .ra{font-variant-numeric:tabular-nums;text-align:right;color:var(--accent-2);min-width:2.4em}
 .rrow .ru{font-weight:700;color:var(--good);text-align:right;font-size:.74rem}
 .rrow.idle{opacity:.55}
-.rrow .rp{font-variant-numeric:tabular-nums;text-align:right;color:var(--accent);font-weight:600}
+.rrow .rp{font-variant-numeric:tabular-nums;text-align:right;color:var(--accent)}
 .rrow .rp i{font-style:normal;color:var(--bad)}
-.rg{display:block;text-align:center;font-family:var(--mono);font-size:.6rem;border:1px solid transparent;border-radius:5px;padding:1px 0;white-space:nowrap;font-variant-numeric:tabular-nums}
-.rg.belg{background:var(--hm);color:var(--bg);font-weight:700}.rg.serca{background:var(--nm);color:var(--bg);font-weight:700}
-.rg.belg.maybe{background:none;border-color:var(--hm);color:var(--hm)}.rg.serca.maybe{background:none;border-color:var(--nm);color:var(--nm)}
-.rg.short{color:var(--muted)}
-.pname .gs{display:flex;gap:10px}.pname .gs b{font-weight:600}.gs .gb{color:var(--hm)}.gs .gs2{color:var(--nm)}
-.proto.glegend .rg{display:inline-block;padding:1px 6px;margin-right:4px}
+.gt{text-align:center;font-size:.76rem;line-height:1;color:var(--ink)}
+.gt.maybe{color:var(--accent-2);font-size:1.05rem;font-weight:700;line-height:.7}.gt.no{color:var(--muted);opacity:.45}
+.pname .gs{display:flex;gap:10px}
+.rrow.rhead .gt{font-size:.6rem;text-align:center;opacity:1}
 .rrow.rhead{white-space:nowrap;font-family:var(--mono);font-size:.6rem;color:var(--muted);padding-block:2px}
 .rrow.rhead span{color:var(--muted);font-weight:400;text-align:right}
 .rrow.rhead .rn{text-align:left;font-weight:400}
@@ -690,24 +688,20 @@ function board(){
 /* ---------- roster ---------- */
 // Part 2 combat power estimate (c.p2, worked out offline by part2/ from a saved lostark.bible snapshot; all 11 gems at Lv 10)
 const P2_ERR = 0.04, P2_BELG = 8800, P2_SERCA = 6900;   // entry CP of the two Nightmare raids (KR)
-// one badge per character: the higher raid it reaches. "maybe" = the gate is inside the estimate's error
-function p2Gate(c){
-  if (!c.p2) return null; const v = c.p2.cp, st = g => v*(1-P2_ERR) >= g ? "yes" : v*(1+P2_ERR) >= g ? "maybe" : "no";
-  const b = st(P2_BELG), s = st(P2_SERCA);
-  return b !== "no" ? {k:"belg", st:b, serca:"yes"} : s !== "no" ? {k:"serca", st:s, serca:s} : {k:"short", st:"no", serca:"no", by:P2_SERCA - v};
-}
-const gateTag = c => { const g = p2Gate(c); if (!g) return "<span></span>";
-  return g.k === "short" ? `<span class="rg short" title="${r10(g.by)} CP short of Serca Nightmare">−${r10(g.by)}</span>`
-    : `<span class="rg ${g.k} ${g.st}" title="${g.k==="belg"?"Belgardin":"Serca"} Nightmare: ${g.st==="yes"?"enough CP":"too close to call"}">${g.k==="belg"?"Belg":"Serca"}${g.st==="maybe"?"?":""}</span>`; };
+// the two gates per character: yes / maybe (the gate is inside the estimate's error) / no
+const p2Gate = (c, g) => !c.p2 ? "" : c.p2.cp*(1-P2_ERR) >= g ? "yes" : c.p2.cp*(1+P2_ERR) >= g ? "maybe" : "no";
+const GATES = [["Serca", P2_SERCA], ["Belgardin", P2_BELG]], MARK = {yes:"✓", maybe:"~", no:"·", "":""};
+const gateCells = c => GATES.map(([n,g])=>{ const st = p2Gate(c, g), d = c.p2 ? r10(Math.abs(c.p2.cp - g)) : "";
+  return `<span class="gt ${st}"${st?` title="${n} Nightmare: ${st==="yes"?"enough CP":st==="maybe"?"too close to call":"not enough CP"} (${c.p2.cp>=g?"+":"−"}${d})"`:""}>${MARK[st]}</span>`; }).join("");
 const r10 = v => (Math.round(v/10)*10).toLocaleString("en-GB");
 const p2Tip = c => { const v = c.p2.cp, gap = (n,g) => `${n} Nightmare (${r10(g)}): ${v>=g?"+":"−"}${r10(Math.abs(v-g))}`;
   return `${c.name}, Part 2 estimate${c.p2.as?` for the ${c.p2.as} build in the last snapshot`:""}\n${r10(v*(1-P2_ERR))} to ${r10(v*(1+P2_ERR))} at item level ${Math.floor(c.p2.il)}\nAll gems Lv 9: ${r10(c.p2.cp9)}\n${gap("Serca",P2_SERCA)}\n${gap("Belgardin",P2_BELG)}`; };
-const gateSum = cs => { const g = cs.map(p2Gate).filter(Boolean), n = (f,q) => `${g.filter(f).length}${g.some(q)?`<span title="plus ${g.filter(q).length} too close to call">+${g.filter(q).length}?</span>`:""}`;
-  return g.length ? `<span class="gb" title="Characters with enough CP for Belgardin Nightmare">Belg <b>${n(x=>x.k==="belg"&&x.st==="yes", x=>x.k==="belg"&&x.st==="maybe")}</b></span><span class="gs2" title="Characters with enough CP for Serca Nightmare">Serca <b>${n(x=>x.serca==="yes", x=>x.serca==="maybe")}</b></span>` : ""; };
+const gateSum = cs => cs.some(c=>c.p2) ? GATES.map(([n,g])=>{ const q = k => cs.filter(c=>p2Gate(c,g)===k).length;
+  return `<span title="${n} Nightmare: ${q("yes")} with enough CP, ${q("maybe")} too close to call">${n==="Serca"?n:"Belg"} ${q("yes")}</span>`; }).join("") : "";
 const p2 = c => c.p2 ? `<span class="rp num" title="${esc(p2Tip(c))}">${c.p2.as?"<i>*</i>":""}${r10(c.p2.cp)}</span>` : `<span class="rp num" title="No estimate">–</span>`;
 function p2Note(){
   const d = SHEET.p2at ? new Date(SHEET.p2at).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}) : ""; if (!d) return "";
-  return `<p class="proto glegend"><b>Nightmare entry in Part 2:</b> <span class="rg belg">Belg</span> Belgardin, ${r10(P2_BELG)} CP (Serca too) · <span class="rg serca">Serca</span> Serca, ${r10(P2_SERCA)} CP · <span class="rg serca maybe">Serca?</span> too close to call · <span class="rg short">−500</span> CP short of Serca</p><p class="proto"><b>Part 2 estimate:</b> each character's own gear, engravings, stone, accessories, bracelet and Ark Grid as saved on ${d}, converted by the Part 2 transfer rules, with all 11 gems at Lv 10. Usually within about 4%. Based on Korean data from before its 6 January balance patch, so our version may differ. Model: loa-sim. Hover an estimate for its range and distance to both raids. ${Object.values(CH).some(c=>c.p2?.as) ? "* The last snapshot was not the role shown on the board, so the estimate is for that other build." : ""}</p>`;
+  return `<p class="proto"><b>Nightmare entry in Part 2:</b> Serca ${r10(P2_SERCA)} CP, Belgardin ${r10(P2_BELG)} CP. ✓ enough · <span class="gt maybe">~</span> too close to call · a dot means not enough. Hover a mark for the exact gap.</p><p class="proto"><b>Part 2 estimate:</b> each character's own gear, engravings, stone, accessories, bracelet and Ark Grid as saved on ${d}, converted by the Part 2 transfer rules, with all 11 gems at Lv 10. Usually within about 4%. Based on Korean data from before its 6 January balance patch, so our version may differ. Model: loa-sim. Hover an estimate for its range and distance to both raids. ${Object.values(CH).some(c=>c.p2?.as) ? "* The last snapshot was not the role shown on the board, so the estimate is for that other build." : ""}</p>`;
 }
 function roster(){
   const used = {};
@@ -716,8 +710,8 @@ function roster(){
     // top 6: characters in board runs first, then item level, then alphabetical
     const cs = SHEET.chars.filter(c=>c.player===pl).sort((a,b)=>(used[b.id]?1:0)-(used[a.id]?1:0) || (b.cp||0)-(a.cp||0) || nm(a).localeCompare(nm(b)));
     const open = rosterOpen.has(pl), shown = open ? cs : cs.slice(0,6), more = cs.length - 6;
-    return `<div class="pgroup"><div class="pname">${esc(pl)}<small class="gs">${gateSum(cs)}<span>${cs.length} chars</span></small></div><div class="rrow rhead"><span></span><span class="rn"></span><span>ilvl</span><span>CP</span><span>Part 2</span><span style="text-align:center">NM</span><span></span></div>${shown.map(c=>
-      `<div class="rrow${used[c.id]?"":" idle"}">${icon(c,"sm")}<span class="rn">${nm(c)}${c.support?'<i class="sup"></i>':""}</span><span class="ri num">${il(c)}</span><span class="ra num">${cp(c)}</span>${p2(c)}${gateTag(c)}<span class="ru num">${used[c.id]||""}</span></div>`).join("")}${more>0?`<button class="more" data-more="${esc(pl)}" id="more-${esc(pl)}">${open?"Show top 6":`+${more} more`}</button>`:""}</div>`;
+    return `<div class="pgroup"><div class="pname">${esc(pl)}<small class="gs">${gateSum(cs)}<span>${cs.length} chars</span></small></div><div class="rrow rhead"><span></span><span class="rn"></span><span>ilvl</span><span>CP</span><span>Part 2</span><span class="gt" title="Serca Nightmare">Serca</span><span class="gt" title="Belgardin Nightmare">Belg</span><span></span></div>${shown.map(c=>
+      `<div class="rrow${used[c.id]?"":" idle"}">${icon(c,"sm")}<span class="rn">${nm(c)}${c.support?'<i class="sup"></i>':""}</span><span class="ri num">${il(c)}</span><span class="ra num">${cp(c)}</span>${p2(c)}${gateCells(c)}<span class="ru num">${used[c.id]||""}</span></div>`).join("")}${more>0?`<button class="more" data-more="${esc(pl)}" id="more-${esc(pl)}">${open?"Show top 6":`+${more} more`}</button>`:""}</div>`;
   }).join("")}</div><p class="proto">Item level · combat power (gold, from lostark.bible where pulled) · estimated Part 2 combat power (teal) · parties this character is in (green).</p>${p2Note()}`;
 }
 
